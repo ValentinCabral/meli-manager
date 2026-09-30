@@ -1,172 +1,79 @@
 {% extends "base.html" %}
 {% block content %}
 
-<!-- Métricas -->
-<div class="grid-6 mb-8">
-    {% set cards = [
-        ('📦', 'Productos', metricas.total_productos, '#1a73e8'),
-        ('📱', 'Publicaciones', metricas.total_publicaciones, '#10b981'),
-        ('📊', 'Stock Total', metricas.stock_total, '#6366f1'),
-        ('⚠️', 'Stock Bajo', metricas.stock_bajo, '#ef4444'),
-        ('💰', 'Costo Inventario', '$' + '{:,.0f}'.format(metricas.valor_inventario), '#059669'),
-    ] %}
-    {% for icon, label, value, color in cards %}
-    <div class="metric-card">
-        <p class="metric-label">{{ label }}</p>
-        <p class="metric-value" style="color: {{ color }};">{{ value }}</p>
-    </div>
-    {% endfor %}
-
-    <!-- Revenue Real Card -->
-    <div class="metric-card" style="display: flex; flex-direction: column; justify-content: center;">
-        <p class="metric-label">💰 Revenue Real</p>
-        {% if metricas.valor_venta_meli > 0 %}
-        <p class="metric-value" style="color: #d97706;">${{ '{:,.0f}'.format(metricas.valor_venta_meli) }}</p>
-        {% else %}
-        <p style="font-size: 12px; color: var(--color-on-surface-variant); margin: 4px 0 0 0;">
-            Sincronizá órdenes para ver revenue real
-        </p>
-        {% endif %}
-    </div>
-</div>
-
-<!-- Conexión MELI + Acciones Rápidas -->
-<div class="grid-2-1 mb-8">
-    <!-- Cuenta Activa -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">🔗 Cuenta Activa</h2>
-        </div>
-        {% if cuenta %}
-        <div style="background: var(--color-primary-container); border-radius: var(--radius-md); padding: 16px; display: flex; align-items: center; gap: 12px;">
-            <span style="width: 40px; height: 40px; border-radius: 50%; background: var(--color-primary); display: flex; align-items: center; justify-content: center; color: white; font-size: 18px;">👤</span>
-            <div style="flex: 1;">
-                <p style="font-weight: 600; color: var(--color-on-surface); margin: 0;">
-                    <strong>{{ cuenta.nickname }}</strong>
-                    {% if session.get('meli_connected') %}
-                    <span class="badge badge-success" style="margin-left: 8px;">● Conectado</span>
-                    {% else %}
-                    <span class="badge badge-danger" style="margin-left: 8px; background: #fef2f2; color: #dc2626; border: 1px solid #fecaca;">● Token expirado</span>
-                    {% endif %}
-                </p>
-                <p style="font-size: 14px; color: var(--color-on-surface-variant); margin: 2px 0 0 0;">
-                    ID: {{ cuenta.user_id or '—' }}
-                </p>
-            </div>
-            <div style="font-size: 12px; color: var(--color-on-surface-variant); text-align: right;">
-                <div>Sincronización automática cada 15 minutos</div>
+<div class="rescate-shell" x-data="rescateBoard()">
+    <section class="rescate-hero">
+        <div class="hero-noise"></div>
+        <div class="hero-copy">
+            <div class="eyebrow-light"><span class="pulse-dot"></span> RESCATE · inteligencia de inventario</div>
+            <h1>Que tu stock no<br><em>se quede quieto.</em></h1>
+            <p>Una misión diaria para convertir productos dormidos en caja, clientes felices o impacto real.</p>
+            <div class="hero-actions">
+                <button class="rescate-primary" @click="runScan()"><span>✦</span> Escanear mi inventario</button>
+                <button class="rescate-ghost" @click="showInfo = true">¿Cómo funciona? <span>↗</span></button>
             </div>
         </div>
-
-        <!-- Action buttons row -->
-        <div style="display: flex; gap: 8px; margin-top: 12px;">
-            {% if not session.get('meli_connected') %}
-            <a href="{{ url_for('auth_meli_login') }}" class="btn btn-accent btn-sm" style="flex: 1;">
-                🔄 Reconectar cuenta
-            </a>
-            {% endif %}
-            <a href="{{ url_for('meli_sync_orders') }}" class="btn btn-secondary btn-sm" style="flex: 1;{% if not session.get('meli_connected') %}opacity: 0.6;{% endif %}">
-                🔄 Sincronizar ahora
-            </a>
+        <div class="hero-orbit" aria-hidden="true">
+            <div class="orbit-ring ring-one"></div><div class="orbit-ring ring-two"></div>
+            <div class="orbit-core"><span class="core-kicker">IMPACTO<br>POSIBLE</span><strong>72</strong><small>/ 100</small></div>
+            <div class="orbit-chip chip-top">+ $184.200 <span>↗</span></div>
+            <div class="orbit-chip chip-bottom">3 rescates hoy <span class="chip-spark">✦</span></div>
         </div>
+    </section>
 
-        {% if cuentas and cuentas|length > 1 %}
-        <div style="margin-top: 8px; font-size: 13px; color: var(--color-on-surface-variant);">
-            <span>{{ cuentas|length }} cuentas conectadas — </span>
-            <a href="{{ url_for('cuentas') }}" style="color: var(--color-primary);">Gestionar cuentas</a>
-        </div>
-        {% endif %}
-
-        {% else %}
-        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: var(--radius-md); padding: 16px; margin-bottom: 16px;">
-            <p style="color: #92400e; margin: 0; font-size: 14px;">No hay cuentas configuradas</p>
-        </div>
-        <a href="{{ url_for('cuentas') }}" class="btn btn-accent">
-            🔗 Conectar cuenta de MercadoLibre
-        </a>
-        {% endif %}
+    <div class="rescate-status" :class="{ 'is-scanning': scanning }">
+        <div class="status-icon">✦</div>
+        <div class="status-copy"><strong x-text="scanning ? 'Analizando señales de tu inventario…' : 'Tu inventario ya habló'">Tu inventario ya habló</strong><span x-text="scanning ? 'Buscando oportunidades de impacto y liquidez' : 'Encontramos 3 oportunidades que pueden cambiar el día'">Encontramos 3 oportunidades que pueden cambiar el día</span></div>
+        <div class="status-meta"><span class="status-live"></span> Actualizado hace 8 min</div>
     </div>
 
-    <!-- Acciones Rápidas -->
-    <div class="card">
-        <div class="card-header">
-            <h2 class="card-title">⚡ Acciones Rápidas</h2>
-        </div>
-        <div style="display: flex; flex-direction: column; gap: 8px;">
-            <a href="{{ url_for('producto_nuevo') }}"
-               class="btn btn-ghost" style="justify-content: flex-start; padding: 10px 14px;">
-                <span>➕</span>
-                <span>Nuevo Producto</span>
-            </a>
-            <a href="{{ url_for('calculadora') }}"
-               class="btn btn-ghost" style="justify-content: flex-start; padding: 10px 14px;">
-                <span>🧮</span>
-                <span>Calcular Precio</span>
-            </a>
-            <a href="{{ url_for('importar') }}"
-               class="btn btn-ghost" style="justify-content: flex-start; padding: 10px 14px;">
-                <span>📥</span>
-                <span>Importar Productos</span>
-            </a>
-            <a href="{{ url_for('publicar') }}"
-               class="btn btn-ghost" style="justify-content: flex-start; padding: 10px 14px;">
-                <span>🚀</span>
-                <span>Publicar en MELI</span>
-            </a>
-        </div>
+    <section class="rescate-grid">
+        <article class="opportunity-card featured-card">
+            <div class="card-topline"><span class="signal signal-red">SEÑAL URGENTE</span><span class="card-time">⏱ 72 h</span></div>
+            <div class="opportunity-icon icon-red">⌁</div>
+            <h2>Hay $184.200<br>durmiendo en tu depósito.</h2>
+            <p>42 unidades de <strong>“Lámpara Nube”</strong> llevan 31 días sin movimiento. El mercado está buscando productos similares esta semana.</p>
+            <div class="card-metric"><span>Valor recuperable estimado</span><strong>$132.600</strong></div>
+            <button class="card-action action-red" @click="openMission('Lámpara Nube', 'combo')">Activar rescate <span>→</span></button>
+        </article>
+
+        <article class="opportunity-card">
+            <div class="card-topline"><span class="signal signal-amber">OPORTUNIDAD</span><span class="card-time">↗ 18%</span></div>
+            <div class="opportunity-icon icon-amber">◒</div>
+            <h2>Una combinación<br>que nadie está ofreciendo.</h2>
+            <p>“Kit escritorio foco” cruza tus productos con búsquedas actuales. Más ticket, menos stock suelto.</p>
+            <div class="mini-products"><span>🕯️</span><b>+</b><span>📓</span><b>+</b><span>☕</span><strong>$28.900</strong></div>
+            <button class="card-action action-amber" @click="openMission('Kit escritorio foco', 'bundle')">Crear combo <span>→</span></button>
+        </article>
+
+        <article class="opportunity-card impact-card">
+            <div class="card-topline"><span class="signal signal-green">IMPACTO CIRCULAR</span><span class="card-time">♡ cerca</span></div>
+            <div class="opportunity-icon icon-green">✳</div>
+            <h2>14 unidades pueden<br>llegar a quien las necesita.</h2>
+            <p>La organización <strong>Puentes del Sur</strong> busca kits de abrigo. Donar libera espacio y activa un beneficio fiscal.</p>
+            <div class="impact-progress"><div><span>Impacto potencial</span><strong>14 familias</strong></div><div class="progress-track"><i style="width: 68%"></i></div></div>
+            <button class="card-action action-green" @click="openMission('Kits de abrigo', 'donate')">Ver conexión <span>→</span></button>
+        </article>
+    </section>
+
+    <section class="rescate-lower-grid">
+        <article class="mission-panel">
+            <div class="section-heading"><div><span class="section-eyebrow">TU PRÓXIMA MISIÓN</span><h2>Un pequeño movimiento.<br>Un inventario más vivo.</h2></div><span class="mission-number">01 <small>/ 03</small></span></div>
+            <div class="mission-step"><div class="step-number">01</div><div><strong>Publicá el combo recomendado</strong><p>Rescate hace el trabajo pesado: nombre, precio y descripción listos.</p></div><span class="step-state">Listo</span></div>
+            <div class="mission-step faded"><div class="step-number">02</div><div><strong>Esperá la primera señal</strong><p>Te avisamos cuando una búsqueda coincida con tu oportunidad.</p></div><span class="step-state muted">Bloqueado</span></div>
+            <div class="mission-step faded"><div class="step-number">03</div><div><strong>Cerrá el ciclo</strong><p>Medí lo que recuperaste y lo que devolviste al mundo.</p></div><span class="step-state muted">Bloqueado</span></div>
+        </article>
+        <article class="impact-panel"><div class="impact-panel-head"><span class="section-eyebrow">HUELLA DEL MES</span><span class="impact-arrow">↗</span></div><div class="impact-big">$486.300</div><p>recuperados de stock inmóvil</p><div class="impact-divider"></div><div class="impact-stats"><div><strong>38</strong><span>productos<br>rescatados</span></div><div><strong>11</strong><span>familias<br>alcanzadas</span></div><div><strong>−23kg</strong><span>desperdicio<br>evitado</span></div></div><div class="impact-quote">“Vender mejor también puede significar<br>dejar algo mejor de lo que estaba.”</div></article>
+    </section>
+
+    <div class="mission-modal" x-show="showMission" x-transition.opacity @click.self="showMission = false" style="display:none">
+        <div class="modal-card"><button class="modal-close" @click="showMission = false">×</button><span class="section-eyebrow">MISIÓN PREPARADA</span><h2 x-text="missionTitle">Lámpara Nube</h2><p x-text="missionDescription">Tu oportunidad ya está lista para activarse.</p><div class="modal-preview"><span>✦</span><div><strong x-text="missionAction">Combo recomendado</strong><small>Contenido generado con tus datos actuales</small></div></div><div class="modal-actions"><button class="rescate-primary" @click="completeMission()">Activar misión <span>→</span></button><button class="rescate-ghost" @click="showMission = false">Ahora no</button></div></div>
     </div>
+    <div class="mission-modal" x-show="showInfo" x-transition.opacity @click.self="showInfo = false" style="display:none"><div class="modal-card info-modal"><button class="modal-close" @click="showInfo = false">×</button><span class="section-eyebrow">LA IDEA</span><h2>El stock no es basura.<br>Es una señal.</h2><p>Rescate cruza antigüedad, búsquedas, margen e impacto social para decirte qué hacer con cada producto antes de que se convierta en costo hundido.</p><div class="info-flow"><span>Detectar</span><i>→</i><span>Decidir</span><i>→</i><span>Devolver</span></div></div></div>
 </div>
-
-<!-- Últimas Publicaciones -->
-<div class="card">
-    <div class="card-header">
-        <h2 class="card-title">🛒 Últimas Publicaciones</h2>
-        <a href="{{ url_for('publicaciones') }}" style="color: var(--color-primary); font-size: 14px;">Ver todas →</a>
-    </div>
-
-    {% if publicaciones %}
-    <table class="data-table">
-        <thead>
-            <tr>
-                <th>Producto</th>
-                <th>Precio</th>
-                <th>Stock</th>
-                <th>Estado</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for pub in publicaciones %}
-            <tr>
-                <td>
-                    <span style="font-weight: 500;">{{ pub.producto_nombre or pub.titulo|truncate(40) }}</span>
-                    {% if pub.meli_item_id %}
-                    <span style="font-size: 11px; color: var(--color-on-surface-variant); display: block;">{{ pub.meli_item_id }}</span>
-                    {% endif %}
-                </td>
-                <td>${{ '{:,.0f}'.format(pub.precio) }}</td>
-                <td>{{ pub.stock }}</td>
-                <td>
-                    {% if pub.estado in ('active', 'activo') %}
-                    <span class="badge badge-success">● Activo</span>
-                    {% elif pub.estado == 'pausado' %}
-                    <span class="badge badge-warning">● Pausado</span>
-                    {% else %}
-                    <span class="badge badge-secondary">● {{ pub.estado }}</span>
-                    {% endif %}
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% else %}
-    <div class="empty-state">
-        <div class="empty-state-icon">📭</div>
-        <p class="empty-state-desc">Todavía no hay publicaciones</p>
-        <a href="{{ url_for('publicar') }}" class="btn btn-primary">
-            Publicá tu primer producto →
-        </a>
-    </div>
-    {% endif %}
-</div>
-
+{% endblock %}
+{% block scripts %}
+<script>
+function rescateBoard() { return { scanning:false, showMission:false, showInfo:false, missionTitle:'', missionDescription:'', missionAction:'', runScan(){ this.scanning=true; setTimeout(()=>this.scanning=false, 1600); }, openMission(title, type){ this.missionTitle=title; this.missionAction=type==='donate'?'Conexión solidaria':type==='bundle'?'Combo recomendado':'Rescate de liquidez'; this.missionDescription=type==='donate'?'Encontramos una organización compatible y una ruta simple para liberar estas unidades.':'Preparamos una acción con el mejor siguiente paso para recuperar valor sin improvisar.'; this.showMission=true; }, completeMission(){ this.showMission=false; this.scanning=true; setTimeout(()=>this.scanning=false, 1400); } }; }
+</script>
 {% endblock %}
