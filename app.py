@@ -76,7 +76,7 @@ def get_meli_client(cuenta=None):
 @app.before_request
 def require_login():
     """Redirige al login si el usuario no está autenticado."""
-    public_routes = ["login", "auth_google_login", "auth_google_callback", "static"]
+    public_routes = ["login", "rescate_demo", "auth_google_login", "auth_google_callback", "static"]
     if request.endpoint in public_routes or request.endpoint is None:
         return
     if "usuario_id" not in session:
@@ -134,6 +134,24 @@ def dashboard():
                            metricas=metricas,
                            cuenta=cuenta,
                            publicaciones=pubs_recientes,
+                           page="dashboard")
+
+
+@app.route("/rescate-demo")
+def rescate_demo():
+    """Public product preview with mock data; never touches a user's account."""
+    demo_metricas = {
+        "total_productos": 128,
+        "total_publicaciones": 96,
+        "stock_total": 342,
+        "stock_bajo": 7,
+        "valor_inventario": 184200,
+        "valor_venta_meli": 486300,
+    }
+    return render_template("dashboard.html",
+                           metricas=demo_metricas,
+                           cuenta=None,
+                           publicaciones=[],
                            page="dashboard")
 
 
