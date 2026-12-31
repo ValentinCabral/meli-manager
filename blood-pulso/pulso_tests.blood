@@ -1,0 +1,71 @@
+namespace pulso
+
+test "el latido tiene dos golpes y el primero es más fuerte" {
+    assert beat_at(0.10) > beat_at(0.33)
+    assert beat_at(0.33) > beat_at(0.22)
+    assert beat_at(0.80) < 0.01
+}
+
+test "un glóbulo es más fino en el centro que cerca del borde" {
+    assert profile(0.0) < profile(0.7)
+    assert profile(1.0) == 0.0
+}
+
+test "el pulso sale de la mediana, aunque un toque llegue tarde" {
+    let bpm = bpm_of([0.0, 0.75, 1.5, 2.25, 3.6, 4.35])
+    assert bpm > 79.0 && bpm < 81.0
+}
+
+test "con pocos toques todavía no hay pulso" {
+    assert bpm_of([0.0, 0.8, 1.6]) == 0.0
+}
+
+fn run(scroll: f32, aspect: f32, frames: u64) -> Vec<f32> {
+    let st = Vec.filled<f32>(ST * 700, 0.0)
+    let out = Vec.filled<f32>(OUT * 700, 0.0)
+    let ctl = Vec.filled<f32>(128, 0.0)
+    ctl[C_DT] = 0.016
+    ctl[C_BPM] = 72.0
+    ctl[C_ASPECT] = aspect
+    ctl[C_SCROLL] = scroll
+    ctl[C_MOTION] = 1.0
+    ctl[C_PON] = 1.0
+    ctl[C_TW] = 0.5
+    ctl[C_TH] = 0.4
+    ctl[C_TON] = 1.0
+    let i: u64 = 0
+    while i < frames {
+        ctl[C_TIME] = i.to_f32() * 0.016
+        ctl[C_SAGE] = i.to_f32() * 0.016
+        simulate(mut st, mut out, mut ctl)
+        i += 1
+    }
+    out
+}
+
+test "ninguna escena ni transición produce valores inválidos" {
+    let bad: u64 = 0
+    let step: u64 = 0
+    while step <= 24 {
+        let scroll = step.to_f32() * 0.25
+        let out = run(scroll, if step % 2 == 0 { 1.78 } else { 0.5 }, 6)
+        let i: u64 = 0
+        while i < out.len() {
+            if !out[i].is_finite() { bad += 1 }
+            i += 1
+        }
+        step += 1
+    }
+    assert bad == 0
+}
+
+test "ningún glóbulo queda encima del texto" {
+    let out = run(6.0, 1.78, 3)
+    let i: u64 = 0
+    while i < 700 {
+        let x = out[i * OUT] * 1.78 / 0.5
+        let y = out[i * OUT + 1] / 0.4
+        assert x * x * x * x + y * y * y * y > 0.98
+        i += 1
+    }
+}

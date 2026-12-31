@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Una vuelta por tu sangre</title>
+<meta name="claude:search" content="Sitio animado con scroll que sigue a miles de glóbulos rojos por el cuerpo: gota, corazón, arteria, pulmones y final. La persona hace scroll, empuja los glóbulos con el puntero y marca su propio pulso para que todo lata a su ritmo. Motion graphics en amarillo plasma, rojo arterial y bordó, con el movimiento calculado en el lenguaje Blood sobre WebAssembly y WebGL.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,100..900&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light;--plasma:#f7c948;--ink:#3a0716;--pale:#fff0e8;--b:0}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--plasma)}
+body{margin:0;color:var(--ink);font:500 17px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:pan-y}
+h1,h2{margin:0 0 .4em;font:800 clamp(38px,5vw,76px)/.98 Anybody,"Arial Black",sans-serif;font-variation-settings:"wdth" calc(82 + var(--b)*9),"wght" calc(740 + var(--b)*150);letter-spacing:-.015em}
+h1 span,h2 span{display:block;white-space:nowrap}
+p{margin:0 0 1em;max-width:34em;text-wrap:pretty}
+button,.btn{font:600 16px/1 "Instrument Sans",system-ui,sans-serif;color:inherit;background:none;border:2px solid;border-radius:99px;min-height:46px;padding:0 20px;cursor:pointer;touch-action:manipulation}
+.btn.solid{background:var(--ink);border-color:var(--ink);color:var(--plasma)}
+.btn:hover{text-decoration:underline;text-underline-offset:.25em}
+:focus-visible{outline:3px solid;outline-offset:3px}
+a{color:inherit;text-underline-offset:.2em}
+main{position:relative}
+section{padding:12vh 20px}
+.s2,.s3,.s6{color:var(--pale)}
+.s2,.s6{background:#3a0716}.s3{background:#d30f2c}.s1{background:#f9cfd0}.s4{background:#f3dcec}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.count{font:800 clamp(34px,5.2vw,80px)/1 Anybody,"Arial Black",sans-serif;font-variation-settings:"wdth" 74,"wght" 800;font-variant-numeric:tabular-nums;margin:0 0 .1em;white-space:nowrap}
+small{font-size:14px;line-height:1.45;display:block}
+
+.live section{position:fixed;inset:0;padding:84px max(5vw,20px) 100px;display:flex;align-items:center;background:none;visibility:hidden;pointer-events:none}
+.live section.on{visibility:visible}
+.live section>div{width:min(43vw,600px)}
+.live .on :is(a,button){pointer-events:auto}
+.live .s0{align-items:flex-end}
+.live .s0>div{width:100%;display:grid;grid-template-columns:auto minmax(0,30em);gap:0 48px;align-items:end;justify-content:space-between}
+.live .s0 h1{margin:0}.live .s0 .row,.live .s0 p{margin-bottom:0}.live .s0 .row{margin-top:16px}
+.live .s3{justify-content:center;text-align:center}
+.live .s3>div{width:min(56vw,640px)}.live .s3 p{margin-inline:auto}
+.live :is(h1,h2) span{clip-path:inset(-10% -10% 110% -10%);transform:translateY(70%) rotate(3deg);transform-origin:0 100%;transition:clip-path .28s ease-in,transform .28s ease-in}
+.live .in :is(h1,h2) span{clip-path:inset(-10% -30% -20% -10%);transform:none;transition:clip-path .7s cubic-bezier(.16,1,.3,1),transform .7s cubic-bezier(.16,1,.3,1)}
+.live .in span:nth-child(2){transition-delay:.08s}.live .in span:nth-child(3){transition-delay:.16s}
+.live section :is(p,.row,.count,small){opacity:0;transition:opacity .2s}
+.live section.in :is(p,.row,.count,small){opacity:1;transition:opacity .5s .2s}
+
+header,nav{position:fixed;left:0;right:0;z-index:3;transition:color .25s;display:none}
+.live header,.live nav{display:flex}
+header{top:0;padding:16px max(5vw,20px);justify-content:flex-end;gap:10px;pointer-events:none}
+header button{pointer-events:auto;font-variant-numeric:tabular-nums;background:var(--ink);border-color:var(--ink);color:var(--pale);transition:background .25s,color .25s,border-color .25s}
+header.pale button{background:var(--pale);border-color:var(--pale);color:var(--ink)}
+nav{bottom:0;height:84px}
+nav svg{position:absolute;inset:0;width:100%;height:58px;overflow:visible}
+nav path{fill:none;stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+nav path:first-child{opacity:.32}nav path:last-child{stroke-width:4}
+nav button{flex:1;border:0;border-radius:0;height:84px;padding:58px 2px 6px;font-size:14px;font-weight:500;position:relative}
+nav button[aria-current]{font-weight:700;text-decoration:underline;text-underline-offset:.3em}
+.pale{color:var(--pale)}
+
+dialog{border:0;padding:28px;width:min(420px,calc(100vw - 32px));border-radius:28px;background:var(--pale);color:var(--ink);text-align:center}
+dialog::backdrop{background:#3a071666}
+dialog h2{font-size:32px;font-variation-settings:"wdth" 82,"wght" 800}
+#tap{width:190px;height:190px;border-radius:50%;border:0;background:#d30f2c;color:#fff;font:800 60px/1 Anybody,sans-serif;font-variation-settings:"wdth" 80,"wght" 800;margin:4px auto 18px;display:block;transform:scale(calc(1 + var(--b)*.07));user-select:none;-webkit-user-select:none}
+#tap small{font:600 15px/1.2 "Instrument Sans",sans-serif;margin-top:6px}
+dialog .row{justify-content:center}
+
+@media(max-aspect-ratio:105/100){
+ .live section,.live .s3{align-items:flex-end;padding-bottom:104px}
+ .live section>div,.live .s3>div{width:100%;max-width:600px}
+ .live .s0>div{display:block}
+ .live .s0 h1{margin-bottom:.35em}
+ h1,h2{font-size:clamp(34px,10.4vw,64px)}
+ .s0 h1{font-size:clamp(30px,8.6vw,56px)}
+ .count{font-size:clamp(34px,10.5vw,72px)}
+ body{font-size:16px}
+}
+@media(max-aspect-ratio:70/100){.live .s0>div{width:62%}}
+@media(max-width:640px){nav button{font-size:0}nav button[aria-current]{font-size:14px;overflow:visible;white-space:nowrap}header{padding-block:12px}}
+@media(max-height:560px) and (min-aspect-ratio:105/100){h1,h2{font-size:34px}body{font-size:15px}.live section{padding-block:66px 84px}.count{font-size:36px}}
+@media(prefers-reduced-motion:reduce){.live *{transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<header>
+  <button id="sound" aria-pressed="false">Activar sonido</button>
+  <button id="bpm" class="open" aria-label="Cambiar el pulso">72 lat/min</button>
+</header>
+<main>
+<section class="s0"><div>
+  <h1><span>Una vuelta</span><span>por tu sangre</span></h1>
+  <div><p>Hacé scroll y seguí a <span class="n">14.000</span> glóbulos por el cuerpo. Un programa escrito en Blood calcula dónde está cada uno, cuadro por cuadro.</p>
+  <div class="row"><button class="btn solid open">Marcá tu pulso</button></div></div>
+</div></section>
+<section class="s1"><div>
+  <h2><span>Todo esto</span><span>no llega a</span><span>ser una gota</span></h2>
+  <p>Un milímetro cúbico de sangre tiene unos 5 millones de glóbulos rojos. Acá hay <span class="n">14.000</span>: harían falta unas <span id="screens">360</span> pantallas como esta para completarlo.</p>
+</div></section>
+<section class="s2"><div>
+  <h2><span>El corazón</span><span>son dos bombas</span></h2>
+  <p>Una mitad manda la sangre con poco oxígeno a los pulmones. La otra manda la oxigenada al resto del cuerpo. Laten juntas, unas 100.000 veces por día.</p>
+  <p>El violeta es una convención: la sangre venosa es roja oscura.</p>
+</div></section>
+<section class="s3"><div>
+  <h2><span>Un minuto</span><span>y vuelve</span></h2>
+  <p>En reposo, un glóbulo tarda cerca de un minuto en dar la vuelta completa. En el centro del vaso va más rápido; contra la pared casi se frena.</p>
+</div></section>
+<section class="s4"><div>
+  <h2><span>Acá cambia</span><span>de color</span></h2>
+  <p>En las puntas de los pulmones la hemoglobina toma oxígeno y pasa de rojo oscuro a rojo vivo. Ese cambio ocurre en menos de un segundo.</p>
+</div></section>
+<section class="s5"><div>
+  <h2><span>Viven unos</span><span>120 días</span></h2>
+  <p>Los del centro acaban de salir de la médula ósea. Los del borde ya recorrieron el cuerpo más de cien mil veces y están por reciclarse.</p>
+</div></section>
+<section class="s6"><div>
+  <h2><span>Mientras mirabas</span></h2>
+  <p class="count" id="born">0</p>
+  <p>glóbulos rojos nuevos hizo un cuerpo adulto desde que abriste esta página, y su corazón latió <span id="beats">0</span> veces.</p>
+  <div class="row"><button class="btn open">Marcar mi pulso</button><button class="btn" id="again">Otra vuelta</button></div>
+  <small style="margin-top:20px">Cifras aproximadas de un adulto sano en reposo. Movimiento, color y sonido: <a href="https://github.com/anomalyco/blood">Blood 0.0.28</a>, compilado a WebAssembly. Dibujo: WebGL.</small>
+</div></section>
+</main>
+<nav aria-label="Escenas"><svg viewBox="0 0 700 58" preserveAspectRatio="none" aria-hidden="true"><path/><path/></svg></nav>
+<dialog id="dlg" aria-labelledby="dt">
+  <h2 id="dt">Marcá tu pulso</h2>
+  <p>Apoyá dos dedos en el cuello y tocá el círculo, o la barra espaciadora, con cada latido.</p>
+  <button id="tap"><span id="tapn">0</span><small id="tapl">toques</small></button>
+  <div class="row"><button class="btn solid" id="done">Listo</button></div>
+</dialog>
+
+<script id="wasm" type="text/plain">%%WASM%%</script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const fmt=n=>Math.round(n).toLocaleString('es-AR');
+const calm=matchMedia('(prefers-reduced-motion: reduce)');
+const VH=1.7; // pantallas de scroll por escena
+const names=['Blood','Gota','Corazón','Arteria','Pulmones','120 días','Vos'];
+const paleAt=[0,0,1,1,0,0,1];
+
+const VS=`#version 300 es
+layout(location=0) in vec2 q;
+layout(location=1) in vec4 a;   // x, y, profundidad, radio
+layout(location=2) in vec4 n;   // normal, tipo
+layout(location=3) in vec4 c;   // color, azar
+uniform float asp;
+out vec2 uv; flat out vec3 col; flat out vec4 nn; flat out vec2 ax;
+void main(){
+  vec2 m=length(n.xy)>.001?normalize(n.xy):vec2(0,1);
+  float thin=n.w>.5?1.:max(abs(n.z),.36);
+  vec2 p=vec2(-m.y,m.x)*q.x+m*q.y*thin;
+  uv=q; col=c.rgb; nn=n; ax=m;
+  gl_Position=vec4(a.x+p.x*a.w/asp,a.y+p.y*a.w,a.z,1);
+  if(a.w<=.0004) gl_Position=vec4(2,2,2,1);
+}`;
+const FS=`#version 300 es
+precision highp float;
+in vec2 uv; flat in vec3 col; flat in vec4 nn; flat in vec2 ax;
+out vec4 o;
+void main(){
+  float r=length(uv), w=fwidth(r)+1e-4;
+  float al=clamp((1.-r)/w+.5,0.,1.);
+  if(al<=0.) discard;
+  // dirección en pantalla, para que la luz venga siempre de arriba a la izquierda
+  vec2 d=(vec2(-ax.y,ax.x)*uv.x+ax*uv.y)/max(r,.001);
+  float lit=dot(d,normalize(vec2(-.6,.8)));
+  vec3 k=col;
+  if(nn.w>.5){
+    k=mix(vec3(.99,.95,.97),vec3(.86,.78,.92),smoothstep(-.2,.0,-lit*r-.35));
+    float b=min(length(uv-vec2(-.22,.2))-.34,min(length(uv-vec2(.26,.14))-.32,length(uv-vec2(.02,-.28))-.34));
+    k=mix(vec3(.36,.17,.56),k,smoothstep(-w,w,b));
+  }else{
+    float dim=r-.5+.10*lit;                       // hoyuelo
+    float s=smoothstep(w,-w,dim);
+    k=mix(col,col*.70,s);
+    float gl=smoothstep(.86-w,.86,1.-abs(r-.76))*smoothstep(.55,.75,lit); // brillo del borde
+    k=mix(k,vec3(1.,.86,.82),gl*.75);
+    k=mix(k,col*.80,(1.-s)*smoothstep(-.35,-.6,lit*r));
+  }
+  o=vec4(k,al);
+}`;
+const BV=`#version 300 es
+layout(location=0) in vec2 q; out vec2 p; uniform float asp;
+void main(){p=vec2(q.x*asp,q.y);gl_Position=vec4(q,.9999,1);}`;
+const BF=`#version 300 es
+precision highp float;
+in vec2 p; out vec4 o;
+uniform vec3 A,B,d[24]; uniform float pour;
+float smin(float a,float b,float k){float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
+void main(){
+  float s=(1.25-pour*2.7)-p.y; // la capa pareja
+  if(pour>.001&&pour<.999) for(int i=0;i<24;i++){
+    vec3 e=d[i];
+    float y=max(e.y-p.y,0.);
+    float r=e.z*(1.+.35*exp(-pow((p.y-e.y)/.10,2.)));
+    s=smin(s,length(vec2(p.x-e.x,y))-r,.16);
+  }
+  if(pour<=.001) s=1.; if(pour>=.999) s=-1.;
+  float w=fwidth(s)+1e-5;
+  vec3 wet=mix(B*.84,B,smoothstep(0.,-.022,s));
+  o=vec4(mix(A,wet,smoothstep(w,-w,s)),1);
+}`;
+
+function boot(){
+  const raw=atob($('#wasm').textContent.trim());
+  const bin=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  const cv=$('#c'),gl=cv.getContext('webgl2',{alpha:false,antialias:true,powerPreference:'high-performance'});
+  if(!gl) throw new Error('Este navegador no tiene WebGL 2');
+  return WebAssembly.instantiate(bin,{}).then(({instance})=>run(instance.exports,cv,gl));
+}
+
+function run(e,cv,gl){
+  const MAX=innerWidth*innerHeight<520000?8000:14000;
+  let N=MAX;
+  const alloc=n=>e.blood_alloc(n*4,16)>>>0;
+  const pS=alloc(MAX*6),pO=alloc(MAX*12),pC=alloc(128),pT=alloc(16);
+  const view=(p,n)=>new Float32Array(e.memory.buffer,p,n);
+  view(pS,MAX*6).fill(0);
+  let C=view(pC,128); C.fill(0);
+  C[2]=72; C[10]=9;
+
+  const prog=(v,f)=>{const p=gl.createProgram();for(const [t,s] of [[gl.VERTEX_SHADER,v],[gl.FRAGMENT_SHADER,f]]){const h=gl.createShader(t);gl.shaderSource(h,s);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}gl.linkProgram(p);return p};
+  const P=prog(VS,FS),Q=prog(BV,BF),U=(p,n)=>gl.getUniformLocation(p,n);
+  const uP=U(P,'asp'),uQ=U(Q,'asp'),uA=U(Q,'A'),uB=U(Q,'B'),uD=U(Q,'d'),uL=U(Q,'pour');
+  gl.bindVertexArray(gl.createVertexArray());
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,MAX*48,gl.DYNAMIC_DRAW);
+  for(const i of [1,2,3]){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,48,(i-1)*16);gl.vertexAttribDivisor(i,1)}
+  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+
+  document.documentElement.classList.add('live');
+  for(const x of $$('.n')) x.textContent=fmt(MAX);
+  $('#screens').textContent=fmt(Math.round(5e6/MAX/5)*5);
+
+  // Navegación: un electrocardiograma con un latido por escena
+  const nav=$('nav'),paths=$$('nav path');
+  let dstr='';
+  for(let i=0;i<=700;i+=.5) dstr+=(i?'L':'M')+i+' '+(40-34*e.pulso_ecg((i/100)%1)).toFixed(2);
+  paths.forEach(p=>p.setAttribute('d',dstr));
+  nav.insertAdjacentHTML('beforeend',names.map((n,i)=>`<button id="go${i}" aria-label="${n}">${n}</button>`).join(''));
+  const tabs=$$('nav button'),secs=$$('section'),main=$('main');
+  const go=i=>scrollTo({top:i*VH*innerHeight,behavior:calm.matches?'auto':'smooth'});
+  tabs.forEach((b,i)=>b.onclick=()=>go(i));
+  $('#again').onclick=()=>go(0);
+
+  let W=0,H=0,cap=2,rects=[];
+  const measure=()=>{rects=secs.map(s=>{const r=s.firstElementChild.getBoundingClientRect();const pad=18;
+    return [((r.left+r.right)/2-W/2)/(H/2),-((r.top+r.bottom)/2-H/2)/(H/2),(r.width/2+pad)/(H/2),(r.height/2+pad)/(H/2)]})};
+  const size=()=>{W=innerWidth;H=innerHeight;const d=Math.min(devicePixelRatio||1,cap);cv.width=W*d;cv.height=H*d;gl.viewport(0,0,cv.width,cv.height);main.style.height=((names.length-1)*VH+1)*100+'vh';measure()};
+  addEventListener('resize',size);size();document.fonts?.ready.then(measure);
+
+  // Puntero y toques
+  let hot=0;
+  const at=v=>[(v.clientX-W/2)/(H/2),-(v.clientY-H/2)/(H/2)];
+  addEventListener('pointermove',v=>{[C[5],C[6]]=at(v);hot=1});
+  addEventListener('pointerdown',v=>{if(v.target.closest('button,a,dialog'))return;[C[5],C[6]]=at(v);[C[8],C[9]]=at(v);C[10]=0;hot=1});
+  for(const n of ['pointerup','pointercancel'])addEventListener(n,v=>{if(v.pointerType!=='mouse')hot=0});
+  document.documentElement.addEventListener('pointerleave',()=>hot=0);
+
+  // Sonido: las muestras las escribe Blood
+  let ac=null,buf=null,snd=false;
+  $('#sound').onclick=ev=>{
+    snd=!snd;ev.target.setAttribute('aria-pressed',snd);ev.target.textContent=snd?'Silenciar':'Activar sonido';
+    if(snd&&!ac){ac=new AudioContext();const n=Math.floor(ac.sampleRate*.62),p=alloc(n);e.pulso_sound(p,n,ac.sampleRate);buf=ac.createBuffer(1,n,ac.sampleRate);buf.copyToChannel(view(p,n).slice(),0);e.blood_free(p,n*4)}
+    if(snd)ac.resume().catch(()=>{});
+  };
+  const thump=()=>{if(!snd||!ac)return;const s=ac.createBufferSource();s.buffer=buf;s.connect(ac.destination);s.start()};
+
+  // Pulso propio
+  const dlg=$('#dlg');let taps=[],count=0;
+  const show=()=>{taps=[];count=0;$('#tapn').textContent='0';$('#tapl').textContent='toques';dlg.showModal();$('#tap').focus()};
+  $$('.open').forEach(b=>b.onclick=show);
+  $('#done').onclick=()=>dlg.close();
+  dlg.addEventListener('click',v=>{if(v.target===dlg)dlg.close()});
+  const tap=()=>{
+    const t=performance.now()/1000;
+    if(taps.length&&t-taps[taps.length-1]>2.5){taps=[];count=0}
+    taps.push(t);count++;if(taps.length>12)taps.shift();
+    C[20]=.04;C[21]+=1;           // el latido en pantalla arranca con el toque
+    view(pT,16).set(taps.map(x=>x-taps[0]));
+    const b=e.pulso_bpm(pT,taps.length);
+    if(b>0){C[2]=b;$('#tapn').textContent=Math.round(b);$('#tapl').textContent='latidos por minuto';$('#bpm').textContent=Math.round(b)+' lat/min'}
+    else{$('#tapn').textContent=count;$('#tapl').textContent=count===1?'toque':'toques'}
+  };
+  $('#tap').addEventListener('pointerdown',v=>{v.preventDefault();tap()});
+  $('#tap').addEventListener('keydown',v=>{if((v.key===' '||v.key==='Enter')){v.preventDefault();if(!v.repeat)tap()}});
+
+  const t0=performance.now();let last=t0,sc=scrollY/(VH*innerHeight),lastBeat=0,beats=0,on=-1,slow=0,frames=0;
+  const root=document.documentElement,head=$('header');
+  function tick(now){
+    const dt=Math.min(Math.max((now-last)/1000,.001),.033),real=now-last;last=now;
+    if(C.buffer!==e.memory.buffer)C=view(pC,128);
+    const want=Math.min(scrollY/(VH*innerHeight),6),prev=sc;
+    sc+=(want-sc)*(calm.matches?1:1-Math.exp(-dt*9));
+    if(Math.abs(want-sc)<.0004)sc=want;
+    beats+=real/1000*C[2]/60;
+    C[0]=dt;C[1]=(now-t0)/1000;C[3]=sc;C[4]=W/H;
+    C[7]+=((hot?1:0)-C[7])*.15;C[10]+=dt;
+    C[11]=calm.matches?0:Math.max(-15,Math.min(15,(sc-prev)/dt*5));
+    C[17]=calm.matches?0:1;
+
+    const near=Math.round(sc),off=sc-near,vis=Math.abs(off)<.21;
+    if(near!==on){on=near;secs.forEach((s,i)=>s.classList.toggle('on',i===on));tabs.forEach((b,i)=>i===on?b.setAttribute('aria-current','true'):b.removeAttribute('aria-current'))}
+    secs[on].classList.toggle('in',vis);
+    const r=rects[on];C[12]=r[0];C[13]=r[1];C[14]=r[2];C[15]=r[3];
+    C[16]=1-Math.min(1,Math.max(0,(Math.abs(off)-.17)/.14));
+    const k=Math.min(Math.floor(sc),5),f=sc-k;
+    C[18]=rects[k][1]+rects[k][3];C[19]=rects[k+1][1]+rects[k+1][3];
+    head.classList.toggle('pale',!!paleAt[f>.38?k+1:k]);nav.classList.toggle('pale',!!paleAt[f>.62?k+1:k]);
+
+    e.pulso_frame(pS,N*6,pO,N*12,pC,128);
+    if(C.buffer!==e.memory.buffer)C=view(pC,128);
+    if(C[21]!==lastBeat){lastBeat=C[21];thump()}
+    root.style.setProperty('--b',C[31].toFixed(3));
+    paths[1].style.clipPath=`inset(-9px ${(100-(sc+.5)/7*100).toFixed(2)}% -9px 0)`;
+    if(on===6){$('#born').textContent=fmt((now-t0)/1000*2.4e6);$('#beats').textContent=fmt(beats)}
+
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(Q);gl.uniform1f(uQ,W/H);gl.uniform3fv(uA,C.subarray(24,27));gl.uniform3fv(uB,C.subarray(27,30));gl.uniform1f(uL,C[30]);gl.uniform3fv(uD,C.subarray(32,104));
+    gl.depthMask(false);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);gl.depthMask(true);
+    gl.useProgram(P);gl.uniform1f(uP,W/H);
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,view(pO,N*12));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,N);
+
+    // Si el equipo no llega, primero baja la resolución y después la cantidad
+    if(real<200){slow+=real;if(++frames===50){if(slow/50>25){if(cap>1){cap=1;size()}else if(N>5000){N=Math.floor(N*.7)}}slow=0;frames=0}}
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+boot().catch(err=>{console.error(err);document.documentElement.classList.remove('live');$('#c').remove()});
+}
+</script>
+</body>
+</html>

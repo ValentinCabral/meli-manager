@@ -1,0 +1,7 @@
+/// Pulso: motion graphics de la sangre, calculados en Blood y compilados a WebAssembly.
+Package {
+    name: "pulso"
+    version: "0.1.0"
+    entry: "pulso.root"
+    ffi: Ffi { symbols: ["pulso_*"] }
+}
