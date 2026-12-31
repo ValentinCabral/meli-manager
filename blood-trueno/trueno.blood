@@ -1,0 +1,497 @@
+/// Trueno: mueve millones de rayos por cuadro.
+///
+/// JavaScript entrega los datos comprimidos y una cámara. Este módulo los descomprime, calcula
+/// dónde va cada rayo en cada figura y, en cada cuadro, lleva todos los rayos de una figura a la
+/// otra y los suma en una imagen de luz. No importa nada del navegador.
+namespace trueno
+
+const PI: f32 = 3.14159265
+const TAU: f32 = 6.2831853
+const MINUTES: u64 = 4320
+/// Las posiciones se guardan en enteros de 16 bits: 8192 pasos por unidad.
+const UNIT: f32 = 8192.0
+/// Grados por paso en latitud y longitud.
+const DEG: f32 = 0.02
+
+// ── Búfer de control que se comparte con JavaScript ───────────────────────────────────────────
+
+/// Avance de la transformación entre figuras (0..1) y reloj en segundos.
+const C_MIX: u64 = 0
+const C_TIME: u64 = 1
+/// Cámara: matriz de 3 x 3, distancia, foco y centro en píxeles.
+const C_ROT: u64 = 2
+const C_DIST: u64 = 11
+const C_FOCAL: u64 = 12
+const C_CX: u64 = 13
+const C_CY: u64 = 14
+const C_W: u64 = 15
+const C_H: u64 = 16
+/// Uno de cada cuántos grupos de cuatro rayos se dibuja.
+const C_STEP: u64 = 17
+/// Rayos ya caídos, comienzo de los recientes, y cuánta luz da cada clase.
+const C_OLD: u64 = 18
+const C_NOW: u64 = 19
+const C_WOLD: u64 = 20
+const C_WNEW: u64 = 21
+const C_WNEXT: u64 = 22
+/// Onda expansiva: centro, radio, ancho y fuerza, en píxeles.
+const C_SX: u64 = 23
+const C_SY: u64 = 24
+const C_SR: u64 = 25
+const C_SW: u64 = 26
+const C_SK: u64 = 27
+const C_SWIRL: u64 = 28
+
+// ── Utilidades ────────────────────────────────────────────────────────────────────────────────
+
+fn sat(x: f32) -> f32 {
+    if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+/// Azar estable en [0, 1): el mismo rayo recibe siempre el mismo valor.
+@overflow(wrap)
+fn rnd(i: u32, salt: u32) -> f32 {
+    let h: u32 = i * 0x9e3779b1 + salt * 0x85ebca77
+    h = (h ^ (h >> 15)) * 0x2c1b3c6d
+    h = (h ^ (h >> 12)) * 0x297a2d39
+    h = h ^ (h >> 15)
+    (h >> 8).to_f32() / 16777216.0
+}
+
+/// Azar en forma de campana, entre -1 y 1.
+fn bell(i: u32, salt: u32) -> f32 { (rnd(i, salt) + rnd(i, salt + 1) + rnd(i, salt + 2)) / 1.5 - 1.0 }
+
+/// De -4..4 a 0..65535.
+fn pack(x: f32) -> u32 {
+    let v = x * UNIT
+    (if v > 32000.0 { 32000.0 } else if v < -32000.0 { -32000.0 } else { v } + 32768.0).to_u32()
+}
+
+// ── Descompresión ─────────────────────────────────────────────────────────────────────────────
+
+/// Junta los bits pares de un código de Morton.
+fn squash(z: u32) -> u32 {
+    let x = z & 0x55555555
+    x = (x | (x >> 1)) & 0x33333333
+    x = (x | (x >> 2)) & 0x0f0f0f0f
+    x = (x | (x >> 4)) & 0x00ff00ff
+    (x | (x >> 8)) & 0x0000ffff
+}
+
+fn u16_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) }
+
+/// Lee los rayos: cuántos hay por minuto y, dentro del minuto, la diferencia de posición con el
+/// anterior junto con su energía. Guarda uno de cada `keep`, desde `phase`: así varios núcleos se reparten los rayos.
+/// Devuelve cuántos guardó.
+/// `starts[m]` queda con el primer rayo guardado del minuto `m`.
+@overflow(wrap)
+pub fn decode(src: [u8], keep: u32, phase: u32, mut la: [i16], mut lo: [i16], mut mi: [i16], mut en: [u8], mut starts: [u32]) -> u32 {
+    let at: u64 = 4 + MINUTES * 2
+    let n: u64 = 0
+    let seen: u32 = 0
+    let m: u64 = 0
+    while m < MINUTES {
+        starts[m] = n.to_u32()
+        let left = u16_at(src, 4 + m * 2)
+        let z: u32 = 0
+        while left > 0 {
+            let v: u64 = 0
+            let shift: u64 = 0
+            let more = true
+            while more {
+                let b = src[at].to_u64()
+                at += 1
+                v = v | ((b & 127) << shift)
+                shift += 7
+                more = b > 127
+            }
+            z += (v >> 5).to_u32()
+            if seen % keep == phase && n < la.len() {
+                lo[n] = squash(z).to_i32().to_i16()
+                la[n] = squash(z >> 1).to_i32().to_i16()
+                mi[n] = m.to_i32().to_i16()
+                en[n] = (v & 31).to_u8()
+                n += 1
+            }
+            seen += 1
+            left -= 1
+        }
+        m += 1
+    }
+    starts[MINUTES] = n.to_u32()
+    n.to_u32()
+}
+
+pub fn lat_of(q: i16) -> f32 { q.to_f32() * DEG - 60.0 }
+pub fn lon_of(q: i16) -> f32 { q.to_f32() * DEG - 140.0 }
+
+/// Hora solar (0..24) del minuto `m` (que cuenta desde las 0 de Argentina, UTC-3) en una longitud.
+pub fn solar(m: f32, lon: f32) -> f32 {
+    let h = m / 60.0 + 3.0 + lon / 15.0 + 24.0
+    h - (h / 24.0).floor() * 24.0
+}
+
+// ── Figuras ───────────────────────────────────────────────────────────────────────────────────
+
+const CLOCK: u64 = 144
+const LEVELS: u64 = 32
+const BOLT: u64 = 700
+
+/// Tablas para las figuras: rayos por franja de 10 minutos de hora solar, rayos por nivel de
+/// energía (las dos de 0 a 1) y los tramos del rayo gigante.
+pub fn tables(lo: [i16], mi: [i16], en: [u8], mut t: [f32]) {
+    let i: u64 = 0
+    while i < CLOCK + LEVELS { t[i] = 0.0; i += 1 }
+    i = 0
+    while i < lo.len() {
+        let s = (solar(mi[i].to_f32(), lon_of(lo[i])) * 6.0).to_u64()
+        t[if s < CLOCK { s } else { 0 }] += 1.0
+        t[CLOCK + en[i].to_u64()] += 1.0
+        i += 1
+    }
+    normalize(mut t, 0, CLOCK)
+    normalize(mut t, CLOCK, CLOCK + LEVELS)
+    bolt(mut t)
+}
+
+fn normalize(mut t: [f32], from: u64, to: u64) {
+    let top: f32 = 1.0
+    let i = from
+    while i < to { if t[i] > top { top = t[i] }; i += 1 }
+    i = from
+    while i < to { t[i] = t[i] / top; i += 1 }
+}
+
+/// El rayo gigante: un tronco que baja quebrándose y ramas que nacen de él. Cada tramo guarda
+/// x, y, z iniciales, x, y, z finales y grosor.
+fn bolt(mut t: [f32]) {
+    let base = CLOCK + LEVELS
+    let s: u64 = 0
+    while s < BOLT {
+        let o = base + s * 7
+        let k = s.to_u32()
+        // Tramos 0..99: tronco. El resto: ramas de 20 tramos que nacen de un tramo del tronco.
+        let branch = s >= 100
+        let first = if branch { s % 20 == 0 } else { s == 0 }
+        let x: f32 = 0.1
+        let y: f32 = 1.45
+        let z: f32 = 0.0
+        let w: f32 = 1.0
+        let lean: f32 = 0.0
+        if branch {
+            let b = ((s - 100) / 20).to_u32()
+            let parent = base + (4 + (rnd(b, 40) * 78.0).to_u64()) * 7
+            lean = if b % 2 == 0 { 1.0 } else { -1.0 }
+            w = 0.34
+            if first { x = t[parent]; y = t[parent + 1]; z = t[parent + 2] }
+        }
+        if !first { x = t[o - 4]; y = t[o - 3]; z = t[o - 2] }
+        if !first && branch { w = t[o - 1] * 0.88 }
+        let wide: f32 = if branch { 0.055 } else { 0.075 }
+        let down: f32 = if branch { 0.030 } else { 0.029 }
+        t[o] = x
+        t[o + 1] = y
+        t[o + 2] = z
+        t[o + 3] = x + (rnd(k, 41) - 0.5) * 2.0 * wide + lean * 0.034 - (if branch { 0.0 } else { x * 0.10 })
+        t[o + 4] = y - down * (0.5 + rnd(k, 42))
+        t[o + 5] = z + (rnd(k, 43) - 0.5) * 0.09 + lean * 0.01
+        t[o + 6] = w
+        s += 1
+    }
+}
+
+/// Un punto del rayo gigante. La mitad de la luz va al tronco.
+fn bolt_at(i: u32, t: [f32]) -> (f32, f32, f32) {
+    let trunk = rnd(i, 1) < 0.50
+    let pick = if trunk { rnd(i, 2) * 100.0 } else { 100.0 + rnd(i, 2) * 600.0 }
+    let o = CLOCK + LEVELS + pick.to_u64() * 7
+    let k = rnd(i, 3)
+    let haze = rnd(i, 4)
+    let r = t[o + 6] * (if haze < 0.72 { 0.009 } else if haze < 0.93 { 0.035 } else { 0.22 })
+    (t[o] + (t[o + 3] - t[o]) * k + bell(i, 5) * r,
+     t[o + 1] + (t[o + 4] - t[o + 1]) * k + bell(i, 8) * r,
+     t[o + 2] + (t[o + 5] - t[o + 2]) * k + bell(i, 11) * r)
+}
+
+/// Posición de un rayo en la figura `kind`.
+/// 0 rayo gigante, 1 Tierra, 2 Argentina, 3 torres de tiempo, 4 reloj solar, 5 energía, 6 mapa.
+pub fn place(kind: u32, i: u32, lat: f32, lon: f32, minute: f32, level: u64, t: [f32]) -> (f32, f32, f32) {
+    let rad = PI / 180.0
+    let m = minute + rnd(i, 20)
+    match kind {
+        0 => bolt_at(i, t),
+        1 => {
+            let (sa, ca) = (lat * rad).sin_cos()
+            let (so, co) = ((lon + 62.0) * rad).sin_cos()
+            (ca * so, sa, ca * co)
+        },
+        2 => ((lon + 62.5) * 0.0585 * 0.80, (lat + 36.0) * 0.0585, 0.0),
+        3 => ((lon + 70.0) / 42.0, (m / 4320.0 - 0.5) * 1.75, -(lat + 5.0) / 42.0),
+        4 => {
+            let h = solar(m, lon)
+            let s = (h * 6.0).to_u64()
+            let top = t[if s < CLOCK { s } else { 0 }]
+            // Una barra por franja de 10 minutos, más densa cerca del centro.
+            let q = rnd(i, 21)
+            let r = 0.32 + 0.95 * top * q * (0.55 + 0.45 * q)
+            let slot = (s.to_f32() + 0.5 + bell(i, 27) * 0.34) / CLOCK.to_f32()
+            let (sn, cs) = (slot * TAU).sin_cos()
+            // El mediodía queda arriba.
+            (-sn * r, -cs * r, bell(i, 22) * 0.03)
+        },
+        5 => {
+            let x = level.to_f32() + rnd(i, 23)
+            let next = if level + 1 < LEVELS { t[CLOCK + level + 1] } else { 0.0 }
+            let top = t[CLOCK + level] + (next - t[CLOCK + level]) * x.fract()
+            let day = (minute / 1440.0).floor()
+            ((x - 11.0) / 8.4, -0.62 + 1.25 * top * rnd(i, 24).sqrt(), (day - 1.0) * 0.42 + bell(i, 26) * 0.10)
+        },
+        _ => ((lon + 75.0) / 48.0, (lat + 3.0) / 48.0, 0.0),
+    }
+}
+
+/// Calcula la figura `kind` para los rayos de este núcleo. `dst` tiene primero una palabra por rayo con
+/// x e y, y después otra por rayo con z. Así cuatro rayos entran justo en un registro.
+pub fn formation(kind: u32, keep: u32, phase: u32, la: [i16], lo: [i16], mi: [i16], en: [u8], t: [f32], mut dst: [u32]) {
+    let n = dst.len() / 2
+    let i: u64 = 0
+    while i < la.len() {
+        let (x, y, z) = place(kind, i.to_u32() * keep + phase, lat_of(la[i]), lon_of(lo[i]), mi[i].to_f32(), en[i].to_u64(), t)
+        dst[i] = pack(x) | (pack(y) << 16)
+        dst[n + i] = pack(z)
+        i += 1
+    }
+}
+
+// ── El cuadro ─────────────────────────────────────────────────────────────────────────────────
+
+@inline(always)
+fn wide(xs: [i16], at: u64) -> simd<f32, 4> {
+    let v = std.simd.i16x8.to_array(std.simd.i16x8.load_slice(xs, at))
+    std.simd.f32x4.from_array([v[0].to_f32(), v[1].to_f32(), v[2].to_f32(), v[3].to_f32()])
+}
+
+@inline(always)
+fn all4(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+
+/// 2^23: desde ahí un f32 ya no tiene lugar para decimales. Sumarlo y restarlo redondea, y sus
+/// bits bajos son directamente el entero. Evita convertir los cuatro valores de a uno.
+const BIG: f32 = 8388608.0
+const BIG_BITS: u32 = 0x4b000000
+
+/// Los mismos bits, leídos como el otro tipo. Se optimiza a nada.
+@inline(always)
+fn from_bits(v: simd<u32, 4>) -> simd<f32, 4> {
+    let b: [u8; 16] = [0u8; 16]
+    std.simd.u32x4.store(v, mut b, 0)
+    std.simd.f32x4.load(b, 0)
+}
+
+@inline(always)
+fn to_bits(v: simd<f32, 4>) -> simd<u32, 4> {
+    let b: [u8; 16] = [0u8; 16]
+    std.simd.f32x4.store(v, mut b, 0)
+    std.simd.u32x4.load(b, 0)
+}
+
+/// Los 16 bits bajos de cada palabra, como posición.
+@inline(always)
+fn low(v: simd<u32, 4>) -> simd<f32, 4> {
+    let bits = (v & std.simd.u32x4.splat(0xffff)) | std.simd.u32x4.splat(BIG_BITS)
+    from_bits(bits) - all4(BIG + 32768.0)
+}
+
+/// Los 16 bits altos de cada palabra, como posición.
+@inline(always)
+fn high(v: simd<u32, 4>) -> simd<f32, 4> {
+    let bits = (v >> std.simd.u32x4.splat(16)) | std.simd.u32x4.splat(BIG_BITS)
+    from_bits(bits) - all4(BIG + 32768.0)
+}
+
+/// Entero más cercano a `x - 0.5`, para 0 <= x < 2^22: la celda en la que cae `x`. Usa 1,5 * 2^23
+/// y no 2^23 porque justo debajo de 2^23 todavía entran medios, y `x` cerca de 0 daría -0,5.
+const ROUND: f32 = 12582912.0
+
+@inline(always)
+fn cell_of(x: simd<f32, 4>) -> simd<f32, 4> { (x - all4(0.5) + all4(ROUND)) - all4(ROUND) }
+
+@inline(always)
+fn abs4(x: simd<f32, 4>) -> simd<f32, 4> {
+    from_bits(to_bits(x) & std.simd.u32x4.splat(0x7fffffff))
+}
+
+/// Onda triangular entre -1 y 1: un seno barato para el remolino.
+@inline(always)
+fn tri(x: simd<f32, 4>) -> simd<f32, 4> { abs4((x - cell_of(x)) * all4(4.0) - all4(2.0)) - all4(1.0) }
+
+/// Lleva los rayos de la figura `a` a la `b`, los proyecta y suma su luz en `out`, que son dos
+/// imágenes seguidas: los rayos viejos y los recientes. Devuelve cuántos rayos procesó.
+pub fn frame(a: [u32], b: [u32], mut out: [f32], ctl: [f32]) -> u32 {
+    let n = a.len() / 2
+    // Los rayos que caen fuera de la imagen suman en un píxel de descarte al final.
+    let trash = ctl[C_W] * ctl[C_H] * 2.0
+    let p: u64 = 0
+    while p < out.len() { out[p] = 0.0; p += 1 }
+
+    let step = ctl[C_STEP].to_u64() * 4
+    let old = ctl[C_OLD].to_u64()
+    let now = ctl[C_NOW].to_u64()
+    let k = 1.0 / UNIT
+    let r = all4(k)
+    let mix = ctl[C_MIX]
+    let moving = mix > 0.0
+    let swirl = all4(ctl[C_SWIRL] * 4.0 * mix * (1.0 - mix))
+    let t = ctl[C_TIME]
+    let m0 = all4(ctl[C_ROT]); let m1 = all4(ctl[C_ROT + 1]); let m2 = all4(ctl[C_ROT + 2])
+    let m3 = all4(ctl[C_ROT + 3]); let m4 = all4(ctl[C_ROT + 4]); let m5 = all4(ctl[C_ROT + 5])
+    let m6 = all4(ctl[C_ROT + 6]); let m7 = all4(ctl[C_ROT + 7]); let m8 = all4(ctl[C_ROT + 8])
+    let dist = all4(ctl[C_DIST]); let focal = all4(ctl[C_FOCAL])
+    let cx = all4(ctl[C_CX]); let cy = all4(ctl[C_CY])
+    let wf = all4(ctl[C_W]); let hf = all4(ctl[C_H])
+    let zero = all4(0.0); let one = all4(1.0)
+    let shock = ctl[C_SK] > 0.0
+    let sx = all4(ctl[C_SX]); let sy = all4(ctl[C_SY]); let sr = all4(ctl[C_SR])
+    let sw = all4(1.0 / (if ctl[C_SW] > 1.0 { ctl[C_SW] } else { 1.0 })); let sk = all4(ctl[C_SK])
+
+    let done: u32 = 0
+    let i: u64 = 0
+    while i + 4 <= n {
+        let light = if i < old { ctl[C_WOLD] } else if i < now { ctl[C_WNEW] } else { ctl[C_WNEXT] }
+        let plane: f32 = if i >= old && i < now { ctl[C_W] * ctl[C_H] } else { 0.0 }
+        if light > 0.0 {
+            let xy = std.simd.u32x4.load_slice(a, i)
+            let x = low(xy)
+            let y = high(xy)
+            let z = low(std.simd.u32x4.load_slice(a, n + i))
+            if moving {
+                // Los rayos salen en el orden en que cayeron: la transformación recorre los tres días.
+                let q = sat(mix * 1.6 - 0.6 * i.to_f32() / n.to_f32())
+                let e = all4(q * q * (3.0 - 2.0 * q))
+                let to = std.simd.u32x4.load_slice(b, i)
+                x = x + (low(to) - x) * e
+                y = y + (high(to) - y) * e
+                z = z + (low(std.simd.u32x4.load_slice(b, n + i)) - z) * e
+            }
+            x = x * r; y = y * r; z = z * r
+            if moving {
+                let u = x + swirl * tri(y * all4(0.55) + z * all4(0.31) + all4(8.0 + t * 0.05))
+                let v = y + swirl * tri(x * all4(0.47) + z * all4(0.53) + all4(8.3 + t * 0.04))
+                z = z + swirl * tri(x * all4(0.61) - y * all4(0.43) + all4(8.6))
+                x = u
+                y = v
+            }
+            let depth = dist - (m6 * x + m7 * y + m8 * z)
+            let inv = focal / std.simd.f32x4.max(depth, all4(0.05))
+            let px = cx + (m0 * x + m1 * y + m2 * z) * inv
+            let py = cy - (m3 * x + m4 * y + m5 * z) * inv
+            if shock {
+                let dx = px - sx
+                let dy = py - sy
+                let d = std.simd.f32x4.sqrt(dx * dx + dy * dy + one)
+                let g = std.simd.f32x4.max(one - abs4(d - sr) * sw, zero)
+                let push = g * g * sk / d
+                px = px + dx * push
+                py = py + dy * push
+            }
+            let inside = (px >= zero) & (px < wf) & (py >= zero) & (py < hf)
+            let at = cell_of(py) * wf + cell_of(px) + all4(plane)
+            let c = to_bits(std.simd.f32x4.select(inside, at, all4(trash)) + all4(BIG)) & std.simd.u32x4.splat(0x7fffff)
+            out[std.simd.u32x4.lane(c, 0).to_u64()] += light
+            out[std.simd.u32x4.lane(c, 1).to_u64()] += light
+            out[std.simd.u32x4.lane(c, 2).to_u64()] += light
+            out[std.simd.u32x4.lane(c, 3).to_u64()] += light
+            done += 4
+        }
+        i += step
+    }
+    done
+}
+
+// ── Consulta ──────────────────────────────────────────────────────────────────────────────────
+
+/// Cuenta, revisando todos los rayos, los que cayeron a menos de `km` de un punto, y los reparte
+/// por hora en `hours`.
+pub fn near(la: [i16], lo: [i16], mi: [i16], lat: f32, lon: f32, km: f32, mut hours: [u32]) -> u32 {
+    let h: u64 = 0
+    while h < hours.len() { hours[h] = 0; h += 1 }
+    let squeeze = all4((lat * PI / 180.0).cos())
+    let a0 = all4((lat + 60.0) / DEG)
+    let o0 = all4((lon + 140.0) / DEG)
+    let r = km / 111.2 / DEG
+    let r2 = all4(r * r)
+    let hits: u32 = 0
+    let i: u64 = 0
+    while i + 8 <= la.len() {
+        let dy = wide(la, i) - a0
+        let dx = (wide(lo, i) - o0) * squeeze
+        let ok = std.simd.boolx4.bitmask(dx * dx + dy * dy <= r2)
+        if ok != 0 {
+            let j: u64 = 0
+            while j < 4 {
+                if (ok >> j.to_u32()) & 1 == 1 {
+                    hits += 1
+                    hours[mi[i + j].to_u64() / 60] += 1
+                }
+                j += 1
+            }
+        }
+        i += 4
+    }
+    // Los últimos, de a uno.
+    while i < la.len() {
+        let dy = la[i].to_f32() - (lat + 60.0) / DEG
+        let dx = (lo[i].to_f32() - (lon + 140.0) / DEG) * (lat * PI / 180.0).cos()
+        if dx * dx + dy * dy <= r * r {
+            hits += 1
+            hours[mi[i].to_u64() / 60] += 1
+        }
+        i += 1
+    }
+    hits
+}
+
+// ── Lo que ve JavaScript ──────────────────────────────────────────────────────────────────────
+
+@export("trueno_decode")
+pub fn export_decode(src: [u8], keep: u32, phase: u32, mut la: [i16], mut lo: [i16], mut mi: [i16], mut en: [u8], mut starts: [u32]) -> u32 {
+    decode(src, keep, phase, mut la, mut lo, mut mi, mut en, mut starts)
+}
+
+@export("trueno_tables")
+pub fn export_tables(lo: [i16], mi: [i16], en: [u8], mut t: [f32]) { tables(lo, mi, en, mut t) }
+
+@export("trueno_formation")
+pub fn export_formation(kind: u32, keep: u32, phase: u32, la: [i16], lo: [i16], mi: [i16], en: [u8], t: [f32], mut dst: [u32]) {
+    formation(kind, keep, phase, la, lo, mi, en, t, mut dst)
+}
+
+@export("trueno_frame")
+pub fn export_frame(a: [u32], b: [u32], mut out: [f32], ctl: [f32]) -> u32 { frame(a, b, mut out, ctl) }
+
+@export("trueno_near")
+pub fn export_near(la: [i16], lo: [i16], mi: [i16], lat: f32, lon: f32, km: f32, mut hours: [u32]) -> u32 {
+    near(la, lo, mi, lat, lon, km, mut hours)
+}
+
+/// Ancla del módulo: alcanza a cada export para que entre en el binario.
+@export("trueno_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 0x54525545 {
+        let q = Vec.filled<u32>(16, 0)
+        let la = Vec.filled<i16>(8, 0)
+        let lo = Vec.filled<i16>(8, 0)
+        let mi = Vec.filled<i16>(8, 0)
+        let en = Vec.filled<u8>(8, 0)
+        let src = Vec.filled<u8>(8644, 0)
+        let words = Vec.filled<u32>(MINUTES + 1, 0)
+        let t = Vec.filled<f32>(CLOCK + LEVELS + BOLT * 7, 0.0)
+        let ctl = Vec.filled<f32>(32, 1.0)
+        let light = Vec.filled<f32>(8, 0.0)
+        let _ = export_decode(src, 1, 0, mut la, mut lo, mut mi, mut en, mut words)
+        export_tables(lo, mi, en, mut t)
+        export_formation(1, 1, 0, la, lo, mi, en, t, mut q)
+        let _ = export_frame(q, q, mut light, ctl)
+        let _ = export_near(la, lo, mi, 0.0, 0.0, 200.0, mut words)
+    }
+    0x54525545
+}

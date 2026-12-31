@@ -1,0 +1,113 @@
+namespace trueno
+
+fn varint(mut b: Vec<u8>, v: u32) {
+    let x = v
+    while x > 127 { b.push(((x & 127) | 128).to_u8()); x = x >> 7 }
+    b.push(x.to_u8())
+}
+
+test "descomprime posición, minuto y energía, y respeta uno de cada dos" {
+    let src = Vec.filled<u8>(4 + MINUTES * 2, 0)
+    src[4 + 7 * 2] = 2
+    // Primer rayo: longitud 1, latitud 1 (Morton 3), energía 5. El segundo está 12 códigos después.
+    varint(mut src, 3 * 32 + 5)
+    varint(mut src, 12 * 32 + 9)
+    let la = Vec.filled<i16>(8, 0)
+    let lo = Vec.filled<i16>(8, 0)
+    let mi = Vec.filled<i16>(8, 0)
+    let en = Vec.filled<u8>(8, 0)
+    let starts = Vec.filled<u32>(MINUTES + 1, 0)
+    assert decode(src, 1, 0, mut la, mut lo, mut mi, mut en, mut starts) == 2
+    assert la[0] == 1 && lo[0] == 1 && mi[0] == 7 && en[0] == 5
+    assert la[1] == 3 && lo[1] == 3 && en[1] == 9
+    assert starts[7] == 0 && starts[8] == 2
+    assert decode(src, 2, 1, mut la, mut lo, mut mi, mut en, mut starts) == 1
+    assert la[0] == 3 && en[0] == 9
+}
+
+test "el mediodía solar de Buenos Aires cae cerca de las 13 de Argentina" {
+    let h = solar(12.0 * 60.0 + 53.6, -58.4)
+    assert h > 11.98 && h < 12.02
+    assert solar(0.0, -140.0) >= 0.0
+}
+
+const W: u64 = 64
+
+fn camera(mix: f32) -> Vec<f32> {
+    let c = Vec.filled<f32>(32, 0.0)
+    c[C_MIX] = mix
+    c[C_ROT] = 1.0; c[C_ROT + 4] = 1.0; c[C_ROT + 8] = 1.0
+    c[C_DIST] = 3.0; c[C_FOCAL] = 60.0; c[C_CX] = 32.0; c[C_CY] = 32.0
+    c[C_W] = W.to_f32(); c[C_H] = W.to_f32(); c[C_STEP] = 1.0
+    c[C_OLD] = 16.0; c[C_NOW] = 32.0
+    c[C_WOLD] = 1.0; c[C_WNEW] = 1.0; c[C_WNEXT] = 1.0
+    c
+}
+
+test "ningún rayo se pierde: la luz total es la cantidad de rayos" {
+    let n: u64 = 64
+    let a = Vec.filled<u32>(n * 2, 32768 | (32768 << 16))
+    let b = Vec.filled<u32>(n * 2, 0)
+    let i: u64 = 0
+    while i < n {
+        // De todo el rango a otro punto cualquiera: varios caen fuera de la imagen.
+        a[i] = (i.to_u32() * 1023) | ((i.to_u32() * 977) << 16)
+        b[i] = (65535 - i.to_u32() * 900) | (i.to_u32() * 60 << 16)
+        i += 1
+    }
+    let step: u64 = 0
+    while step <= 10 {
+        let out = Vec.filled<f32>(W * W * 2 + 4, 0.0)
+        let c = camera(step.to_f32() / 10.0)
+        c[C_SWIRL] = 0.3; c[C_SK] = 20.0; c[C_SR] = 10.0; c[C_SW] = 9.0; c[C_SX] = 32.0; c[C_SY] = 32.0
+        let done = frame(a, b, mut out, c)
+        let sum: f32 = 0.0
+        let p: u64 = 0
+        while p < out.len() { sum += out[p]; p += 1 }
+        assert sum == done.to_f32()
+        step += 1
+    }
+}
+
+test "un rayo pegado al borde superior izquierdo cae en el primer píxel" {
+    let a = Vec.filled<u32>(32, 32768 | (32768 << 16))
+    let out = Vec.filled<f32>(W * W * 2 + 4, 0.0)
+    let c = camera(0.0)
+    c[C_CX] = 0.2
+    c[C_CY] = 0.1
+    let done = frame(a, a, mut out, c)
+    assert out[0] == done.to_f32()
+}
+
+test "la consulta cuenta solo lo que está dentro del radio" {
+    let la = Vec.filled<i16>(12, 1270)
+    let lo = Vec.filled<i16>(12, 4080)
+    let mi = Vec.filled<i16>(12, 125)
+    // 1270 -> -34,6 y 4080 -> -58,4. Un grado de latitud son unos 111 km.
+    la[1] = 1320
+    la[2] = 1370
+    let hours = Vec.filled<u32>(72, 0)
+    assert near(la, lo, mi, -34.6, -58.4, 200.0, mut hours) == 11
+    assert hours[2] == 11
+    assert near(la, lo, mi, -34.6, -58.4, 100.0, mut hours) == 10
+}
+
+test "todas las figuras entran en el rango que se guarda" {
+    let t = Vec.filled<f32>(CLOCK + LEVELS + BOLT * 7, 0.0)
+    let lo = Vec.filled<i16>(8, 4000)
+    let mi = Vec.filled<i16>(8, 700)
+    let en = Vec.filled<u8>(8, 12)
+    tables(lo, mi, en, mut t)
+    let kind: u32 = 0
+    while kind < 7 {
+        let i: u32 = 0
+        while i < 3000 {
+            let k = i.to_f32() / 3000.0
+            let (x, y, z) = place(kind, i, -57.0 + k * 111.0, -135.0 + k * 118.0, k * 4319.0, i.to_u64() % 32, t)
+            // Argentina es un acercamiento: lo lejano queda recortado fuera de cuadro.
+            assert kind == 2 || (x.abs() < 3.9 && y.abs() < 3.9 && z.abs() < 3.9)
+            i += 1
+        }
+        kind += 1
+    }
+}
