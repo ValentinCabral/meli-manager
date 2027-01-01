@@ -1,0 +1,7 @@
+/// Trueno: tres días de rayos reales, movidos uno por uno en Blood y compilados a WebAssembly.
+Package {
+    name: "trueno"
+    version: "0.1.0"
+    entry: "trueno.root"
+    ffi: Ffi { symbols: ["trueno_*"] }
+}
